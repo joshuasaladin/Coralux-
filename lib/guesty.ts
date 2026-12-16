@@ -632,7 +632,24 @@ export type RevenueMonth = {
   cleaning: number;
   /** stays with no commission figure from Guesty */
   missingCommission: number;
+  /**
+   * For the commission rate: commission and Guesty's net income, summed over
+   * the stays that have both. Guesty works commission out on net income (the
+   * fare after the channel's fees), so that is the base its rate is a share of.
+   */
+  rateCommission: number;
+  rateBase: number;
 };
+
+/**
+ * A field from the money Guesty sent, read from the saved copy. json_valid
+ * first: the copy is cut at 20,000 characters, and a cut-off one would make
+ * json_extract fail the whole query.
+ */
+const moneyField = (path: string) =>
+  `CASE WHEN json_valid(money_json) THEN json_extract(money_json, '${path}') END`;
+const isNumber = (path: string) =>
+  `(json_valid(money_json) AND json_type(money_json, '${path}') IN ('integer', 'real'))`;
 
 /**
  * Money by check-out month, as Guesty Analytics counts it. Canceled,
@@ -646,7 +663,11 @@ export function revenueByMonth(year: number, listingId?: string): RevenueMonth[]
             COALESCE(SUM(fare_accommodation), 0) AS revenue,
             COALESCE(SUM(commission), 0) AS commission,
             COALESCE(SUM(fare_cleaning), 0) AS cleaning,
-            SUM(CASE WHEN commission IS NULL THEN 1 ELSE 0 END) AS missingCommission
+            SUM(CASE WHEN commission IS NULL THEN 1 ELSE 0 END) AS missingCommission,
+            COALESCE(SUM(CASE WHEN commission IS NOT NULL AND ${isNumber("$.netIncome")}
+                              THEN commission END), 0) AS rateCommission,
+            COALESCE(SUM(CASE WHEN commission IS NOT NULL AND ${isNumber("$.netIncome")}
+                              THEN ${moneyField("$.netIncome")} END), 0) AS rateBase
        FROM reservations
       WHERE SUBSTR(check_out, 1, 4) = ?
         AND ${ON_CALENDAR_SQL}
@@ -657,8 +678,31 @@ export function revenueByMonth(year: number, listingId?: string): RevenueMonth[]
   const byMonth = new Map(rows.map((r) => [r.month, r]));
   return Array.from({ length: 12 }, (_, i) => {
     const month = `${year}-${String(i + 1).padStart(2, "0")}`;
-    return byMonth.get(month) ?? { month, stays: 0, revenue: 0, commission: 0, cleaning: 0, missingCommission: 0 };
+    return (
+      byMonth.get(month) ?? {
+        month, stays: 0, revenue: 0, commission: 0, cleaning: 0,
+        missingCommission: 0, rateCommission: 0, rateBase: 0,
+      }
+    );
   });
+}
+
+/**
+ * How Guesty says it worked commission out, e.g. "net_income*0.2", and on how
+ * many stays — the plain answer to "why is commission this share of revenue".
+ */
+export function commissionFormulas(year: number, listingId?: string): { formula: string; stays: number }[] {
+  return all<{ formula: string; stays: number }>(
+    `SELECT ${moneyField("$.commissionFormula")} AS formula, COUNT(*) AS stays
+       FROM reservations
+      WHERE SUBSTR(check_out, 1, 4) = ?
+        AND ${ON_CALENDAR_SQL}
+        ${listingId ? "AND guesty_listing_id = ?" : ""}
+        AND ${moneyField("$.commissionFormula")} IS NOT NULL
+      GROUP BY formula
+      ORDER BY stays DESC`,
+    listingId ? [String(year), listingId] : [String(year)],
+  );
 }
 
 export function revenueYears(): number[] {
