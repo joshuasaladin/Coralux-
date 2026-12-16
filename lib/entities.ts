@@ -1027,7 +1027,7 @@ export function optionTone(field: Field, value: unknown): Tone {
 export const ENABLED_SECTIONS: EntityKey[] = ["tasks", "ideas", "vendors", "events", "inventory", "employees"];
 
 /** Custom screens (not backed by a single entity) that are switched on. */
-export const ENABLED_PAGES: string[] = ["/", "/calendar", "/admin", "/listings", "/cleaning", "/properties", "/reservations"];
+export const ENABLED_PAGES: string[] = ["/", "/calendar", "/admin", "/listings", "/cleaning", "/properties", "/reservations", "/revenue"];
 
 export function isEnabled(key: string): boolean {
   return (ENABLED_SECTIONS as string[]).includes(key);
@@ -1068,6 +1068,7 @@ export const ALL_NAV: { group: string; items: NavItem[] }[] = [
       { href: "/payouts", label: "Payouts", icon: "bank", entity: "payouts", minRole: "manager" },
       { href: "/recurring", label: "Recurring", icon: "repeat", entity: "recurring", minRole: "manager" },
       { href: "/contracts", label: "Contracts", icon: "shield", entity: "contracts", minRole: "manager" },
+      { href: "/revenue", label: "Revenue", icon: "chart", minRole: "manager" },
       { href: "/reports", label: "Reports", icon: "chart", minRole: "manager" },
     ],
   },

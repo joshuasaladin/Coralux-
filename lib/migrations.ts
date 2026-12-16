@@ -47,6 +47,14 @@ function addMissingColumns(db: Database.Database) {
     db.exec(`ALTER TABLE notes ADD COLUMN shared INTEGER NOT NULL DEFAULT 0`);
   }
 
+  const reservations = columnNames(db, "reservations");
+  for (const [col, type] of [
+    ["money_currency", "TEXT"], ["fare_accommodation", "REAL"], ["fare_cleaning", "REAL"],
+    ["commission", "REAL"], ["host_payout", "REAL"], ["money_json", "TEXT"],
+  ] as const) {
+    if (!reservations.has(col)) db.exec(`ALTER TABLE reservations ADD COLUMN ${col} ${type}`);
+  }
+
   const steps = columnNames(db, "listing_steps");
   if (!steps.has("section")) db.exec(`ALTER TABLE listing_steps ADD COLUMN section TEXT`);
   if (!steps.has("note")) db.exec(`ALTER TABLE listing_steps ADD COLUMN note TEXT`);

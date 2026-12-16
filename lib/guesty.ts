@@ -212,6 +212,58 @@ function guestName(row: any): string | null {
   );
 }
 
+// ------------------------------------------------------------------- money
+
+function num(value: unknown): number | null {
+  const n = typeof value === "string" ? Number(value) : value;
+  return typeof n === "number" && Number.isFinite(n) ? n : null;
+}
+
+/** Sum the invoice items whose title or type matches, tax lines excluded. */
+function itemsTotal(items: any[], match: RegExp): number | null {
+  let total = 0;
+  let found = false;
+  for (const item of items) {
+    if (item?.isTax) continue;
+    const label = [item?.title, item?.type, item?.normalType].filter(Boolean).join(" ");
+    const amount = num(item?.amount);
+    if (amount !== null && match.test(label)) {
+      total += amount;
+      found = true;
+    }
+  }
+  return found ? total : null;
+}
+
+/**
+ * The money on a reservation, reduced to the four figures Revenue reports.
+ *
+ * Guesty's own fields are read first; when one is missing the invoice items
+ * are searched for it. The whole money object is kept as well, so if Guesty
+ * names something differently the figures can be re-derived without another
+ * sync. Commission is Coralux's management commission (Guesty's
+ * money.commission), never the channel's money.hostServiceFee.
+ */
+function moneyOf(money: any) {
+  if (!money || typeof money !== "object") {
+    return {
+      money_currency: null, fare_accommodation: null, fare_cleaning: null,
+      commission: null, host_payout: null, money_json: null,
+    };
+  }
+  const items: any[] = Array.isArray(money.invoiceItems) ? money.invoiceItems : [];
+  const { payments: _payments, settingsSnapshot: _settings, ...slim } = money;
+  return {
+    money_currency: text(money.currency),
+    fare_accommodation:
+      num(money.fareAccommodation) ?? itemsTotal(items, /accommodation|fare|rent/i),
+    fare_cleaning: num(money.fareCleaning) ?? itemsTotal(items, /clean/i),
+    commission: num(money.commission),
+    host_payout: num(money.hostPayout),
+    money_json: JSON.stringify(slim).slice(0, 20000),
+  };
+}
+
 // ------------------------------------------------------------------- sync
 
 /**
@@ -238,7 +290,7 @@ export async function syncGuesty(): Promise<SyncResult> {
       "_id", "listingId", "checkIn", "checkOut",
       "checkInDateLocalized", "checkOutDateLocalized", "status", "source",
       "integration", "guest", "guestsCount", "nightsCount",
-      "confirmationCode", "lastUpdatedAt",
+      "confirmationCode", "lastUpdatedAt", "money",
     ].join(" ");
     const since = daysBefore(ranAt, HISTORY_DAYS);
 
@@ -435,6 +487,7 @@ function upsertReservations(rows: any[], syncedAt: string): number {
       guest_count: typeof row?.guestsCount === "number" ? row.guestsCount : null,
       confirmation_code: text(row?.confirmationCode),
       last_updated: text(row?.lastUpdatedAt),
+      ...moneyOf(row?.money),
     };
 
     const cols = Object.keys(values) as (keyof typeof values)[];
@@ -570,6 +623,59 @@ export function lastSync(): SyncState | undefined {
 }
 
 // ------------------------------------------------------------------ reading
+
+export type RevenueMonth = {
+  month: string; // YYYY-MM
+  stays: number;
+  revenue: number;
+  commission: number;
+  cleaning: number;
+  /** stays with no commission figure from Guesty */
+  missingCommission: number;
+};
+
+/**
+ * Money by check-out month, as Guesty Analytics counts it. Canceled,
+ * inquiry and removed bookings are left out. "Revenue" is the accommodation
+ * fare; cleaning fees are reported alongside, not inside it.
+ */
+export function revenueByMonth(year: number, listingId?: string): RevenueMonth[] {
+  const rows = all<RevenueMonth>(
+    `SELECT SUBSTR(check_out, 1, 7) AS month,
+            COUNT(*) AS stays,
+            COALESCE(SUM(fare_accommodation), 0) AS revenue,
+            COALESCE(SUM(commission), 0) AS commission,
+            COALESCE(SUM(fare_cleaning), 0) AS cleaning,
+            SUM(CASE WHEN commission IS NULL THEN 1 ELSE 0 END) AS missingCommission
+       FROM reservations
+      WHERE SUBSTR(check_out, 1, 4) = ?
+        AND ${ON_CALENDAR_SQL}
+        ${listingId ? "AND guesty_listing_id = ?" : ""}
+      GROUP BY month`,
+    listingId ? [String(year), listingId] : [String(year)],
+  );
+  const byMonth = new Map(rows.map((r) => [r.month, r]));
+  return Array.from({ length: 12 }, (_, i) => {
+    const month = `${year}-${String(i + 1).padStart(2, "0")}`;
+    return byMonth.get(month) ?? { month, stays: 0, revenue: 0, commission: 0, cleaning: 0, missingCommission: 0 };
+  });
+}
+
+export function revenueYears(): number[] {
+  const rows = all<{ y: string }>(
+    `SELECT DISTINCT SUBSTR(check_out, 1, 4) AS y FROM reservations ORDER BY y DESC`,
+  );
+  const years = rows.map((r) => Number(r.y)).filter(Boolean);
+  return years.length ? years : [new Date().getFullYear()];
+}
+
+export function moneyCurrency(): string {
+  return (
+    one<{ c: string }>(
+      `SELECT money_currency AS c FROM reservations WHERE money_currency IS NOT NULL LIMIT 1`,
+    )?.c ?? "USD"
+  );
+}
 
 export type GuestyListing = Record<string, any>;
 export type Reservation = Record<string, any>;
