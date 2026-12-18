@@ -705,12 +705,22 @@ export function commissionFormulas(year: number, listingId?: string): { formula:
   );
 }
 
+/** This year in Aruba, not the server's UTC year (lib/clock.ts). */
+export function currentYear(): number {
+  return Number(localNow().day.slice(0, 4));
+}
+
+/**
+ * The years with bookings, newest first, always including this year, so the
+ * picker can come back to it even before its first booking.
+ */
 export function revenueYears(): number[] {
   const rows = all<{ y: string }>(
     `SELECT DISTINCT SUBSTR(check_out, 1, 4) AS y FROM reservations ORDER BY y DESC`,
   );
-  const years = rows.map((r) => Number(r.y)).filter(Boolean);
-  return years.length ? years : [new Date().getFullYear()];
+  const years = new Set(rows.map((r) => Number(r.y)).filter(Boolean));
+  years.add(currentYear());
+  return [...years].sort((a, b) => b - a);
 }
 
 export function moneyCurrency(): string {

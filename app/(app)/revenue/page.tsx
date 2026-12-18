@@ -3,6 +3,7 @@ import AutoSubmitForm from "@/components/AutoSubmitForm";
 import { Card, PageHeader } from "@/components/ui";
 import {
   commissionFormulas,
+  currentYear,
   lastSync,
   listGuestyListings,
   moneyCurrency,
@@ -44,7 +45,11 @@ export default async function RevenuePage({
 
   const query = await searchParams;
   const years = revenueYears();
-  const year = Number(typeof query.year === "string" ? query.year : years[0]) || years[0];
+  // open on this year — not the newest year with a booking, which is wherever
+  // the furthest-ahead reservation happens to check out
+  const thisYear = currentYear();
+  const picked = Number(typeof query.year === "string" ? query.year : NaN);
+  const year = years.includes(picked) ? picked : thisYear;
   const listings = listGuestyListings();
   const listingId = typeof query.listing === "string" && query.listing ? query.listing : undefined;
   const currency = moneyCurrency();
